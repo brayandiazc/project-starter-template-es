@@ -31,6 +31,8 @@ jobs:
 
       - name: Detectar versión sin publicar en CHANGELOG
         id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # Solo versiones con fecha real (ignora placeholders tipo "[FECHA]").
@@ -51,10 +53,19 @@ jobs:
             echo "publish=0" >>"$GITHUB_OUTPUT"
             exit 0
           fi
-          if git rev-parse "v$version" >/dev/null 2>&1; then
-            echo "v$version ya tiene tag; nada que publicar."
+          # LA PREGUNTA ES SI EXISTE EL RELEASE, NO SI EXISTE EL TAG.
+          #
+          # `gh release create` crea el tag y DESPUÉS valida el cuerpo. Si el cuerpo
+          # no pasa, queda el tag sin release — y con el tag puesto, la versión de
+          # «¿hay tag?» daba la versión por publicada y no reintentaba nunca.
+          # Un fallo parcial convertido en permanente, que es el peor tipo.
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version ya está publicada; nada que hacer."
             echo "publish=0" >>"$GITHUB_OUTPUT"
             exit 0
+          fi
+          if git rev-parse "v$version" >/dev/null 2>&1; then
+            echo "⚠️  v$version tiene tag pero no release: se publica sobre el tag."
           fi
           # Notas: la sección de esta versión (hasta el siguiente "## [").
           awk -v ver="[$version]" '
@@ -62,6 +73,31 @@ jobs:
             on && /^## \[/ { exit }
             on { print }
           ' CHANGELOG.md >/tmp/notes.md
+
+          # EL CUERPO DE UN RELEASE TIENE TOPE: 125.000 caracteres, y la API responde
+          # 422 sin decir cuánto te pasaste. Una versión con semanas acumuladas
+          # los pasa.
+          #
+          # Se recorta por LÍNEA COMPLETA y se deja un puntero al changelog. Cortar a
+          # mitad de una frase en unas notas de release se lee como un error, y el
+          # texto entero sigue estando en el repositorio — que es donde vive.
+          LIMITE=120000
+          if [ "$(wc -c </tmp/notes.md)" -gt "$LIMITE" ]; then
+            repo="${GITHUB_REPOSITORY}"
+            ancla="$(echo "$version" | tr -d '.')"
+            {
+              head -c "$LIMITE" /tmp/notes.md | sed '$d'
+              echo
+              echo "---"
+              echo
+              echo "**Estas notas están recortadas**: el cuerpo de un release de GitHub"
+              echo "admite 125.000 caracteres y esta versión los pasa."
+              echo "El texto completo está en"
+              echo "[\`CHANGELOG.md\`](https://github.com/$repo/blob/v$version/CHANGELOG.md#$ancla)."
+            } >/tmp/notes-recortadas.md
+            mv /tmp/notes-recortadas.md /tmp/notes.md
+            echo "⚠️  Notas recortadas a ~$LIMITE caracteres."
+          fi
           {
             echo "publish=1"
             echo "version=$version"

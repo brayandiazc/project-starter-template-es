@@ -11,6 +11,29 @@ plantilla, no su vida (ver `TEMPLATE-USAGE.md`).
 
 ## [Unreleased]
 
+## [2.3.2] - 2026-12-21
+
+### Fixed
+
+Cuatro fallos que se corrigieron en la plantilla de la que esta se separó, y que aquí
+seguían. Todos con prueba, salvo el backup, probado a mano con comandos de mentira.
+
+- **`check-release.sh` aprobaba un PR a `main` con trabajo sin versionar** si
+  `## [Unreleased]` pasaba de ~64 KB: `printf | grep -q` con `pipefail` recibe SIGPIPE y
+  la condición da falso. Mismo patrón en `check-changelog.sh`. Ahora, herestrings.
+- **Una release que fallaba a medias no se reintentaba nunca.** `gh release create`
+  crea el tag y después valida las notas (tope: 125.000 caracteres). Con el tag puesto,
+  `release.yml` y `check-release.sh` daban la versión por publicada. Ahora preguntan por
+  la release, y las notas largas se recortan con un enlace al CHANGELOG.
+- **La suite de pruebas podía escribir en el repositorio real** al hacer push desde un
+  worktree (git pasa `GIT_DIR` al pre-push), y fallaba con `tag.gpgsign` activo en la
+  config de quien la ejecutaba. Se limpian las variables de git y se usa una config
+  propia.
+- **`backup-db.sh` subía los dumps sin cifrar**, aunque `SECURITY.md` promete backups
+  cifrados; ahora los cifra con `age` (nueva variable `AGE_RECIPIENT`). Además, la
+  limpieza borraba **una** copia vieja por noche si `aws` leía la entrada estándar, y
+  un dump vacío se subía como si fuera una copia.
+
 ## [2.3.1] - 2026-09-22
 
 ### Fixed
@@ -202,7 +225,9 @@ del repositorio. No se reconstruye aquí: inventarlo sería peor que no tenerlo.
 
 <!--
 Enlaces de comparación entre versiones:
-[Unreleased]: https://github.com/brayandiazc/project-starter-template-es/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/brayandiazc/project-starter-template-es/compare/v2.3.2...HEAD
+[2.3.2]: https://github.com/brayandiazc/project-starter-template-es/compare/v2.3.1...v2.3.2
+[2.3.1]: https://github.com/brayandiazc/project-starter-template-es/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/brayandiazc/project-starter-template-es/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/brayandiazc/project-starter-template-es/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/brayandiazc/project-starter-template-es/compare/v2.0.1...v2.1.0
