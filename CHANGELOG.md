@@ -11,6 +11,8 @@ plantilla, no su vida (ver `TEMPLATE-USAGE.md`).
 
 ## [Unreleased]
 
+## [2.3.2] - 2026-12-21
+
 ### Fixed
 
 Cuatro fallos que se corrigieron en la plantilla de la que esta se separó, y que aquí
@@ -223,7 +225,9 @@ del repositorio. No se reconstruye aquí: inventarlo sería peor que no tenerlo.
 
 <!--
 Enlaces de comparación entre versiones:
-[Unreleased]: https://github.com/brayandiazc/project-starter-template-es/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/brayandiazc/project-starter-template-es/compare/v2.3.2...HEAD
+[2.3.2]: https://github.com/brayandiazc/project-starter-template-es/compare/v2.3.1...v2.3.2
+[2.3.1]: https://github.com/brayandiazc/project-starter-template-es/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/brayandiazc/project-starter-template-es/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/brayandiazc/project-starter-template-es/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/brayandiazc/project-starter-template-es/compare/v2.0.1...v2.1.0
