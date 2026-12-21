@@ -61,7 +61,9 @@ romper la máquina, y el dump a R2 no cubre ninguna.
 ### El dump de datos
 
 Diario, automático, a un bucket de R2 aparte del de la aplicación. Script:
-[`scripts/backup-db.sh`](../../scripts/backup-db.sh). Retención de 30 días.
+[`scripts/backup-db.sh`](../../scripts/backup-db.sh). Retención de 30 días. El dump se
+cifra con `age` antes de salir del servidor; la llave privada vive solo en el gestor de
+credenciales, y sin ella no hay restore.
 
 ### El snapshot de la máquina
 

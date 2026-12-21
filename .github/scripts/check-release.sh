@@ -54,7 +54,34 @@ if ! bash "$SCRIPTS/check-inheritance.sh" --version-publicable .; then
   exit 1
 fi
 
-if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+# ¿PUBLICADA? LA PREGUNTA ES SI EXISTE EL RELEASE, NO SI EXISTE EL TAG.
+#
+# `gh release create` crea el tag y DESPUÉS valida el cuerpo. Si el cuerpo no pasa
+# —422, body is too long— queda el tag sin release, y preguntar
+# por el tag deja el repositorio atascado: este check bloquea el PR a main diciendo
+# que ya está publicada, y el workflow tampoco reintenta. Nadie puede desatascarlo
+# sin tocar el tag a mano.
+#
+# `gh` no siempre está: en el `pre-push` local puede faltar o no estar autenticado.
+# Ahí se vuelve al tag, que es la respuesta conservadora — bloquea de más, nunca de
+# menos, y el CI (donde `gh` sí está) tiene la última palabra.
+# LA COMPROBACIÓN SE HACE EN DOS PASOS, y el primero es el que importa: **poder
+# preguntar no es lo mismo que la respuesta sea no.** `gh release view` falla igual
+# si el release no existe que si no hay remoto, no hay red o falta permiso — tomar
+# ese fallo por «no publicada» abre la puerta en el caso en que el check es la única
+# defensa. Lo cazó la propia suite.
+#
+# `gh release list` sirve de sonda: si responde, se puede preguntar por este
+# repositorio y la respuesta de `gh release view` es de fiar. Si no, se vuelve al
+# tag — conservador: bloquea de más, nunca de menos.
+publicada=0
+if command -v gh >/dev/null 2>&1 && gh release list --limit 1 >/dev/null 2>&1; then
+  gh release view "v$version" >/dev/null 2>&1 && publicada=1
+elif git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+  publicada=1
+fi
+
+if [ "$publicada" -eq 1 ]; then
   echo "❌ La versión de arriba del $CHANGELOG (v$version) ya está publicada."
   echo "→ Este merge llegaría a producción sin versión propia: release.yml vería"
   echo "  v$version, la daría por publicada y no crearía ningún release."
@@ -65,7 +92,10 @@ fi
 # ── 2. ¿Queda trabajo fuera de la versión? ───────────────────────────────────
 unreleased="$(awk '/^## \[Unreleased\]/ {f=1; next} /^## \[/ {f=0} f' "$CHANGELOG")"
 
-if printf '%s\n' "$unreleased" | grep -qE '^[-*] '; then
+# Herestring y no tubería: con `set -o pipefail`, `printf | grep -q` falla cuando grep
+# sale al primer acierto y printf recibe SIGPIPE. Pasa con textos de más de ~64 KB, y aquí el
+# fallo era ABIERTO: dejaba pasar a main un Unreleased grande con entradas.
+if grep -qE '^[-*] ' <<<"$unreleased"; then
   echo "❌ v$version está cortada, pero '## [Unreleased]' todavía tiene entradas:"
   printf '%s\n' "$unreleased" | grep -E '^[-*] ' | sed -n '1,5s|^|   · |p'
   echo "→ Ese trabajo llegaría a main fuera de toda versión. Inclúyelo en el corte"
