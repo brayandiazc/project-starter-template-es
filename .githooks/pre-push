@@ -18,6 +18,12 @@ set -uo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT" || exit 0
 
+# Desde un worktree, git exporta GIT_DIR a este hook, y gana a `cd` y a `git -C`. Unas pruebas
+# que creen repositorios temporales —las de la plantilla o LAS DEL PROYECTO— escribirían en el
+# repositorio real y en su origin. Ya en la raíz, git lo encuentra solo.
+# shellcheck disable=SC2046  # una variable por palabra, a propósito
+unset $(git rev-parse --local-env-vars)
+
 # Sin los scripts (proyecto que los borró al instanciar), no hay nada que hacer.
 [ -d .github/scripts ] || exit 0
 

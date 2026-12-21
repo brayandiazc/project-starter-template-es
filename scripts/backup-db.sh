@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# backup-db.sh — Dump de PostgreSQL → almacenamiento S3-compatible
+# backup-db.sh — Dump de PostgreSQL, cifrado con age → almacenamiento S3-compatible
 # ==============================================================================
 # EJEMPLO FUNCIONAL, no un mandato de stack. Implementa el default de backups que
 # declares en docs/architecture/stack.md: dump comprimido diario a un bucket con
@@ -9,7 +9,14 @@
 # el punto de partida — cambia `pg_dump`/`pg_restore` por su equivalente y el resto
 # se queda igual. Si el producto no tiene base de datos, bórralo.
 #
-# Requisitos en el host: pg_dump (postgresql-client) y AWS CLI v2.
+# EL DUMP SE CIFRA ANTES DE SALIR DEL SERVIDOR. La base tiene datos personales, y sin
+# cifrar los lee cualquiera con acceso al bucket: una credencial filtrada valía lo
+# mismo que la base entera. Se cifra con la llave PÚBLICA de age: el servidor puede
+# cifrar pero no descifrar, y la privada vive solo en tu gestor de credenciales.
+#
+# Requisitos en el host: pg_dump (postgresql-client), age y AWS CLI v2.
+# Llaves, una vez: `age-keygen -o backup.key` → la línea «public key: age1…» va a
+# AGE_RECIPIENT; el archivo entero, a tu gestor de credenciales, y se borra del disco.
 #
 # Variables de entorno (los valores reales viven en tu gestor de credenciales y
 # llegan vía .env; ver docs/conventions/secrets.md):
@@ -20,6 +27,7 @@
 #   BACKUP_S3_BUCKET         bucket destino, p. ej. miapp-backups         (obligatoria;
 #                            distinto del bucket de archivos de la app)
 #   BACKUP_PREFIX            prefijo dentro del bucket (default: db)
+#   AGE_RECIPIENT            llave PÚBLICA de age (age1…)                 (obligatoria)
 #   BACKUP_RETENTION_DAYS    días que se conservan los dumps (default: 30)
 #
 # Uso:
@@ -29,8 +37,9 @@
 #
 # Restore — PRUÉBALO CADA MES. Un respaldo que nunca se restauró es una suposición:
 #   export AWS_ACCESS_KEY_ID=$BACKUP_S3_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY=$BACKUP_S3_SECRET_KEY
-#   aws s3 cp "s3://$BACKUP_S3_BUCKET/db/<archivo>.dump" . \
+#   aws s3 cp "s3://$BACKUP_S3_BUCKET/db/<archivo>.dump.age" . \
 #     --endpoint-url "$BACKUP_S3_ENDPOINT"
+#   age --decrypt --identity backup.key <archivo>.dump.age > <archivo>.dump
 #   pg_restore --clean --no-owner --dbname "$DATABASE_URL" <archivo>.dump
 # ==============================================================================
 set -euo pipefail
@@ -40,21 +49,31 @@ set -euo pipefail
 : "${BACKUP_S3_ACCESS_KEY_ID:?Falta BACKUP_S3_ACCESS_KEY_ID}"
 : "${BACKUP_S3_SECRET_KEY:?Falta BACKUP_S3_SECRET_KEY}"
 : "${BACKUP_S3_BUCKET:?Falta BACKUP_S3_BUCKET}"
+: "${AGE_RECIPIENT:?Falta AGE_RECIPIENT (llave pública de age; ver cabecera)}"
 
 BACKUP_PREFIX="${BACKUP_PREFIX:-db}"
 BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
 export AWS_ACCESS_KEY_ID="$BACKUP_S3_ACCESS_KEY_ID"
 export AWS_SECRET_ACCESS_KEY="$BACKUP_S3_SECRET_KEY"
 
-# Nombre del archivo: <basedatos>_<timestamp UTC>.dump
+# Nombre del archivo: <basedatos>_<timestamp UTC>.dump.age
 db_name="$(basename "${DATABASE_URL%%\?*}")"
 timestamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
-dump_file="${db_name}_${timestamp}.dump"
+dump_file="${db_name}_${timestamp}.dump.age"
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 
-echo "→ pg_dump de ${db_name}…"
-pg_dump --format=custom --no-owner --file "${tmp_dir}/${dump_file}" "$DATABASE_URL"
+echo "→ pg_dump de ${db_name}, cifrado con age…"
+# Por tubería: el dump en claro no toca el disco. Con pipefail, si pg_dump falla
+# falla todo, aunque age haya escrito un archivo.
+pg_dump --format=custom --no-owner "$DATABASE_URL" \
+  | age --recipient "$AGE_RECIPIENT" --output "${tmp_dir}/${dump_file}"
+
+# Un dump vacío no es una copia. Medido con PostgreSQL 18: sin nada que cifrar, age
+# deja ~200 bytes (su cabecera); una base recién creada y sin tablas ya da ~1.080.
+# El umbral va en medio y lejos de los dos.
+size="$(wc -c <"${tmp_dir}/${dump_file}" | tr -d ' ')"
+[ "$size" -gt 512 ] || { echo "✗ el dump cifrado pesa ${size} bytes: pg_dump no escribió nada"; exit 1; }
 
 echo "→ subiendo a s3://${BACKUP_S3_BUCKET}/${BACKUP_PREFIX}/${dump_file}…"
 aws s3 cp "${tmp_dir}/${dump_file}" \
@@ -70,8 +89,11 @@ aws s3 ls "s3://${BACKUP_S3_BUCKET}/${BACKUP_PREFIX}/" --endpoint-url "$BACKUP_S
       [ -n "$obj_name" ] || continue
       if [[ "$obj_date" < "$cutoff_date" ]]; then
         echo "   borrando ${obj_name} (${obj_date})"
+        # </dev/null: el bucle lee la lista de copias por la entrada estándar, y un
+        # `aws` que también la lea —el contenedor oficial con `docker run -i`— se la
+        # come entera: borraba UNA copia por noche, sin error, y el bucket crecía.
         aws s3 rm "s3://${BACKUP_S3_BUCKET}/${BACKUP_PREFIX}/${obj_name}" \
-          --endpoint-url "$BACKUP_S3_ENDPOINT" --only-show-errors
+          --endpoint-url "$BACKUP_S3_ENDPOINT" --only-show-errors </dev/null
       fi
     done
 

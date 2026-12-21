@@ -75,7 +75,10 @@ if [ -z "$notable" ]; then
 fi
 
 # ── La regla ─────────────────────────────────────────────────────────────────
-if ! printf '%s\n' "$changed" | grep -qx "$CHANGELOG"; then
+# Herestring y no tubería: con `set -o pipefail`, `printf | grep -q` falla cuando grep
+# sale al primer acierto y printf recibe SIGPIPE. Pasa con textos de más de ~64 KB, y la
+# condición da falso justo cuando SÍ hay coincidencia.
+if ! grep -qx "$CHANGELOG" <<<"$changed"; then
   echo "❌ Este PR cambia el proyecto pero no toca $CHANGELOG."
   echo "   Archivos que lo exigen (primeros 10):"
   printf '%s\n' "$notable" | head -10 | sed 's/^/     · /'
@@ -85,8 +88,8 @@ if ! printf '%s\n' "$changed" | grep -qx "$CHANGELOG"; then
 fi
 
 # Corte de versión: mover Unreleased a `## [X.Y.Z] - fecha` la deja vacía a propósito.
-if git diff "$BASE_REF...HEAD" -- "$CHANGELOG" \
-  | grep -qE '^\+## \[[0-9]+\.[0-9]+\.[0-9]+\] - [0-9]{4}-[0-9]{2}-[0-9]{2}'; then
+if grep -qE '^\+## \[[0-9]+\.[0-9]+\.[0-9]+\] - [0-9]{4}-[0-9]{2}-[0-9]{2}' \
+  <<<"$(git diff "$BASE_REF...HEAD" -- "$CHANGELOG")"; then
   echo "✅ Changelog: corte de versión detectado."
   exit 0
 fi
@@ -94,7 +97,7 @@ fi
 # Contenido actual de la sección Unreleased (hasta el siguiente encabezado `## [`).
 unreleased="$(awk '/^## \[Unreleased\]/ {f=1; next} /^## \[/ {f=0} f' "$CHANGELOG")"
 
-if ! printf '%s\n' "$unreleased" | grep -qE '^[-*] '; then
+if ! grep -qE '^[-*] ' <<<"$unreleased"; then
   echo "❌ $CHANGELOG cambió, pero la sección '## [Unreleased]' no tiene ninguna entrada."
   echo "→ Escribe qué cambió para quien usa el proyecto, bajo la categoría que corresponda"
   echo "  (Added / Changed / Deprecated / Removed / Fixed / Security)."
